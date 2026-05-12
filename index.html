@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>DMSC Invoice Generator</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useRef, useMemo } = React;
+
+const SUPPLIER = {
+  name: "Dass Metrology Services and Consultancy",
+  line1: "B-63, 1st Floor, Sainik Nagar,",
+  line2: "Nawada, Uttam Nagar, New Delhi-110059, India",
+  mobile: "9310012151",
+  email: "dmsc2026@gmail.com",
+  gst: "07AJUPD1685M1ZL",
+};
+const HSN_MAP = { service: "998719", spare: "90319000" };
+const R = "#D91B1B", DARK = "#1a1a1a", NAVY = "#243B55", BOR = "#d0c8b8";
+
+const fmtNum = (n) =>
+  new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(parseFloat(n) || 0);
+
+function genDocNum(type, count) {
+  const yr = new Date().getFullYear();
+  const n = count + 1;
+  if (type === "invoice") return `DMSC/${yr}/${n}`;
+  if (type === "proforma") return `PF/DMSC/${n}`;
+  return `DMSC/${yr}/Qtn${n}`;
+}
+
+const Btn = ({ onClick, bg = R, children, disabled }) => (
+  <button onClick={onClick} disabled={!!disabled}
+    style={{ background: bg, color: "#fff", border: "none", borderRadius: 4, padding: "9px 18px", fontSize: 12, fontWeight: 700, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "inherit", opacity: disabled ? .6 : 1, display: "inline-flex", alignItems: "center", gap: 6 }}>
+    {children}
+  </button>
+);
+const BtnOut = ({ onClick, children }) => (
+  <button onClick={onClick}
+    style={{ background: "transparent", color: "#444", border: `1px solid ${BOR}`, borderRadius: 4, padding: "9px 16px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>
+    {children}
+  </button>
+);
+
+function toDataURI(html) {
+  try { return "data:text/html;base64," + btoa(unescape(encodeURIComponent(html))); }
+  catch { return "#"; }
+}
+
+const printBar = `
+<div id="pb" style="display:flex;gap:10px;padding:10px 14px;background:#f0ebe0;border-bottom:2px solid #D91B1B;margin-bottom:24px;">
+  <button onclick="window.print()" style="background:#D91B1B;color:#fff;border:none;padding:9px 20px;font-size:13px;font-weight:700;border-radius:4px;cursor:pointer;font-family:Arial,sans-serif;">
+    Print / Save as PDF
+  </button>
+  <span style="font-size:11px;color:#666;align-self:center;">In the print dialog choose <strong>Save as PDF</strong> to get a PDF copy.</span>
+</div>
+<style>@media print{#pb{display:none!important;}@page{margin:12mm;size:A4;}}</style>`;
+
+function buildQuotationHTML(doc) {
+  const dateStr = new Date(doc.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+  const rows = doc.services.map(sv => {
+    const hsn = sv.hsn_type === "custom" ? sv.hsn_code : (HSN_MAP[sv.hsn_type] || "");
+    const hsnLabel = hsn ? ` (HSN Code-${hsn})` : "";
+    const amt = (parseFloat(sv.qty) || 0) * (parseFloat(sv.rate) || 0);
+    return `<tr>
+      <td style="padding:10px 14px;border:1px solid #ddd;font-size:12px;">${sv.description}${hsnLabel}</td>
+      <td style="padding:10px 14px;border:1px solid #ddd;text-align:center;font-size:12px;white-space:nowrap;">INR ${fmtNum(sv.rate)}</td>
+      <td style="padding:10px 14px;border:1px solid #ddd;text-align:center;font-size:12px;">${sv.qty}</td>
+      <td style="padding:10px 14px;border:1px solid #ddd;text-align:right;font-size:12px;white-space:nowrap;">INR ${fmtNum(amt)}</td>
+    </tr>`;
+  }).join("");
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Quotation ${doc.document_number}</title>
+<style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:Arial,sans-serif;font-size:12px;color:#000;background:#fff;}</style>
+</head><body>${printBar}<div style="padding:0 40px 40px;">
+<div style="margin-bottom:10px;"><div style="display:inline-block;background:#D91B1B;color:#fff;font-size:30px;font-weight:900;letter-spacing:5px;padding:5px 18px;">DMSC</div></div>
+<table style="width:100%;border-collapse:collapse;margin-bottom:22px;">
+  <tr>
+    <td style="vertical-align:top;width:58%;"><div style="font-size:11px;color:#444;margin-bottom:4px;">Supplier Details</div>
+      <div style="font-weight:700;font-size:13px;margin-bottom:3px;">${SUPPLIER.name}</div>
+      <div style="font-size:11px;line-height:1.9;">${SUPPLIER.line1}<br>${SUPPLIER.line2}<br>Mobile no-${SUPPLIER.mobile}, Email:- ${SUPPLIER.email}<br><strong>GST No- ${SUPPLIER.gst}</strong></div>
+    </td>
+    <td style="vertical-align:top;text-align:right;width:42%;">
+      <div style="font-size:32px;font-weight:300;margin-bottom:16px;">Quotation</div>
+      <table style="margin-left:auto;font-size:11.5px;border-collapse:collapse;">
+        <tr><td style="padding:3px 18px 3px 0;color:#333;">Qtn No :</td><td style="font-weight:700;">${doc.document_number}</td></tr>
+        <tr><td style="padding:3px 18px 3px 0;color:#333;">Date :</td><td style="font-weight:700;">${dateStr}</td></tr>
+      </table>
+    </td>
+  </tr>
+</table>
+<div style="margin-bottom:18px;"><div style="font-size:11px;color:#444;margin-bottom:4px;">Customer Details</div>
+  <div style="font-weight:700;font-size:13px;margin-bottom:3px;">${doc.customer_name}</div>
+  <div style="font-size:11px;line-height:1.9;">${doc.address1}${doc.address2 ? "<br>" + doc.address2 : ""}<br>Kind Attn :- Mr. ${doc.contact_person}, Mobile No ${doc.phone}<br>Email- ${doc.email}<br><strong>GST No:- ${doc.customer_gst || ""}</strong></div>
+</div>
+<table style="width:100%;border-collapse:collapse;">
+  <thead><tr style="background:#1a1a1a;color:#fff;">
+    <th style="padding:10px 14px;font-size:11px;text-align:center;">DESCRIPTION</th>
+    <th style="padding:10px 14px;font-size:11px;text-align:center;width:145px;">Rate per Machine</th>
+    <th style="padding:10px 14px;font-size:11px;text-align:center;width:60px;">Qty</th>
+    <th style="padding:10px 14px;font-size:11px;text-align:center;width:130px;">AMOUNT</th>
+  </tr></thead>
+  <tbody>${rows}
+    <tr><td colspan="2" style="border:1px solid #ddd;"></td>
+      <td style="padding:7px 14px;border:1px solid #ddd;text-align:right;font-weight:700;font-size:11px;background:#eee;">SUBTOTAL</td>
+      <td style="padding:7px 14px;border:1px solid #ddd;text-align:right;font-size:11px;background:#eee;white-space:nowrap;">INR ${fmtNum(doc.subtotal)}</td></tr>
+    <tr><td colspan="2" style="border:1px solid #ddd;padding:4px;"></td>
+      <td style="padding:9px 14px;border:1px solid #ddd;text-align:right;font-weight:700;font-size:11px;background:#1a1a1a;color:#fff;">TOTAL</td>
+      <td style="padding:9px 14px;border:1px solid #ddd;text-align:right;font-weight:700;font-size:11px;background:#1a1a1a;color:#fff;white-space:nowrap;">INR ${fmtNum(doc.total)}</td></tr>
+    <tr><td colspan="4" style="padding:6px 14px;border:1px solid #ddd;text-align:right;font-size:10px;color:#666;font-style:italic;">(Additional GST as per Govt. Guidelines)</td></tr>
+  </tbody>
+</table>
+<div style="margin-top:24px;font-size:11.5px;">
+  <p style="font-weight:700;font-style:italic;margin-bottom:10px;">General Terms and Conditions :</p>
+  <table style="width:100%;border:1px solid #bbb;border-collapse:collapse;">
+    <tr><td style="padding:8px 14px;border-bottom:1px solid #ccc;"><strong>1. PO to be released on below name and address</strong><br>(${SUPPLIER.name}<br>${SUPPLIER.line1} ${SUPPLIER.line2}. GST No- ${SUPPLIER.gst})</td></tr>
+    <tr><td style="padding:8px 14px;border-bottom:1px solid #ccc;"><strong>2. Payment Terms :- 100% Advance payment along with PO.</strong></td></tr>
+    <tr><td style="padding:8px 14px;border-bottom:1px solid #ccc;"><strong>3. GST :- As per Govt Guidelines. (Current GST@18%)</strong></td></tr>
+    <tr><td style="padding:8px 14px;border-bottom:1px solid #ccc;"><strong>4. Any additional spare part required to complete the activity will be charged extra.</strong></td></tr>
+    <tr><td style="padding:8px 14px;"><strong>5. Qtn is valid for 30 days.</strong></td></tr>
+  </table>
+  <p style="margin-top:16px;line-height:1.7;">we request you to please release the PO and payment as per above qtn. You can call me back in case of any query / Clarification.</p>
+  <div style="margin-top:28px;"><p style="font-weight:700;">Thanking You</p><p style="font-weight:700;">(For ${SUPPLIER.name})</p></div>
+  <p style="margin-top:24px;font-weight:700;">S K Dass</p>
+  <div style="display:inline-block;background:#D91B1B;color:#fff;font-size:24px;font-weight:900;letter-spacing:5px;padding:5px 16px;margin-top:12px;">DMSC</div>
+</div>
+</div></body></html>`;
+}
+
+function buildInvoiceHTML(doc) {
+  const isPF = doc.document_type === "proforma";
+  const docTitle = isPF ? "PROFORMA INVOICE" : "INVOICE";
+  const dateStr = new Date(doc.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+  const rows = doc.services.map((sv, i) => {
+    const hsn = sv.hsn_type === "custom" ? sv.hsn_code : (HSN_MAP[sv.hsn_type] || "");
+    const amt = (parseFloat(sv.qty) || 0) * (parseFloat(sv.rate) || 0);
+    const note = sv.hsn_type !== "custom"
+      ? `<div style="font-size:9.5px;color:#666;margin-top:3px;">${sv.hsn_type === "service" ? `SAC ${hsn} (Maintenance and repair services of other machinery and equipment)` : `HSN ${hsn} (Parts & accessories of measuring instruments)`}</div>` : "";
+    return `<tr>
+      <td style="padding:12px 8px;border:1px solid #ddd;text-align:center;vertical-align:top;width:44px;">${i + 1}</td>
+      <td style="padding:12px 8px;border:1px solid #ddd;vertical-align:top;font-size:12px;">${sv.description}${note}</td>
+      <td style="padding:12px 8px;border:1px solid #ddd;text-align:center;vertical-align:top;width:84px;font-size:12px;">${hsn}</td>
+      <td style="padding:12px 8px;border:1px solid #ddd;text-align:center;vertical-align:top;width:120px;white-space:nowrap;font-size:12px;">INR ${fmtNum(sv.rate)}</td>
+      <td style="padding:12px 8px;border:1px solid #ddd;text-align:center;vertical-align:top;width:50px;font-size:12px;">${sv.qty}</td>
+      <td style="padding:12px 8px;border:1px solid #ddd;text-align:right;vertical-align:top;width:120px;white-space:nowrap;font-size:12px;">INR ${fmtNum(amt)}</td>
+    </tr>`;
+  }).join("");
+  const advRows = doc.advance > 0 ? `
+    <tr><td style="padding:5px 16px 5px 0;text-align:right;font-weight:600;">Advance (-)</td><td style="padding:5px 0;text-align:right;white-space:nowrap;">INR ${fmtNum(doc.advance)}</td></tr>
+    <tr><td style="padding:5px 16px 5px 0;text-align:right;font-weight:700;">Balance</td><td style="padding:5px 0;text-align:right;font-weight:700;white-space:nowrap;">INR ${fmtNum(doc.balance)}</td></tr>` : "";
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>${docTitle} ${doc.document_number}</title>
+<style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:Arial,sans-serif;font-size:12px;color:#000;background:#fff;}</style>
+</head><body>${printBar}<div style="padding:0 40px 40px;">
+<table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
+  <tr>
+    <td style="vertical-align:top;width:55%;">
+      <div style="display:inline-block;background:#D91B1B;color:#fff;font-size:28px;font-weight:900;letter-spacing:5px;padding:5px 16px;margin-bottom:12px;">DMSC</div>
+      <div style="font-size:11px;color:#444;margin-bottom:4px;">Supplier Details</div>
+      <div style="font-weight:700;font-size:13px;margin-bottom:3px;">${SUPPLIER.name}</div>
+      <div style="font-size:11px;line-height:1.9;">${SUPPLIER.line1}<br>${SUPPLIER.line2}<br>Mobile no-${SUPPLIER.mobile}, Email:- ${SUPPLIER.email}<br><strong>GST No- ${SUPPLIER.gst}</strong></div>
+    </td>
+    <td style="vertical-align:top;text-align:right;width:45%;">
+      <div style="font-size:22px;font-weight:700;letter-spacing:3px;margin-bottom:18px;">${docTitle}</div>
+      <table style="margin-left:auto;font-size:11.5px;border-collapse:collapse;">
+        <tr><td style="padding:4px 18px 4px 0;color:#555;text-align:right;">DATE :</td><td style="font-weight:600;">${dateStr}</td></tr>
+        <tr><td style="padding:4px 18px 4px 0;color:#555;text-align:right;">INVOICE No :</td><td style="font-weight:600;">${doc.document_number}</td></tr>
+        ${doc.po_number ? `<tr><td style="padding:4px 18px 4px 0;color:#555;text-align:right;">PO No :</td><td style="font-weight:600;">${doc.po_number}</td></tr>` : ""}
+        ${doc.po_date ? `<tr><td style="padding:4px 18px 4px 0;color:#555;text-align:right;">PO Date :</td><td style="font-weight:600;">${doc.po_date}</td></tr>` : ""}
+      </table>
+    </td>
+  </tr>
+</table>
+<hr style="border:none;border-top:1px solid #ccc;margin-bottom:14px;">
+<div style="margin-bottom:18px;"><div style="font-size:11px;color:#444;margin-bottom:4px;">Customer Details</div>
+  <div style="font-weight:700;font-size:13px;margin-bottom:3px;">${doc.customer_name}</div>
+  <div style="font-size:11px;line-height:1.9;">${doc.address1}${doc.address2 ? "<br>" + doc.address2 : ""}<br>Kind Attn :- Mr. ${doc.contact_person}, Mobile No ${doc.phone}<br>Email- ${doc.email}<br><strong>GST No:- ${doc.customer_gst || ""}</strong></div>
+</div>
+<hr style="border:none;border-top:1px solid #ccc;margin-bottom:16px;">
+<table style="width:100%;border-collapse:collapse;">
+  <thead><tr style="background:#1a1a1a;color:#fff;">
+    <th style="padding:9px 8px;text-align:center;font-size:11px;width:44px;">Sr No</th>
+    <th style="padding:9px 8px;text-align:left;font-size:11px;">Description of Supply</th>
+    <th style="padding:9px 8px;text-align:center;font-size:11px;width:84px;">SAC / HSN</th>
+    <th style="padding:9px 8px;text-align:center;font-size:11px;width:120px;">RATE (&#8377;)</th>
+    <th style="padding:9px 8px;text-align:center;font-size:11px;width:50px;">QTY</th>
+    <th style="padding:9px 8px;text-align:right;font-size:11px;width:120px;">Amount (&#8377;)</th>
+  </tr></thead>
+  <tbody>${rows}</tbody>
+</table>
+<hr style="border:none;border-top:1px solid #ccc;margin:20px 0 10px;">
+<table style="margin-left:auto;border-collapse:collapse;font-size:12px;min-width:330px;">
+  <tr><td style="padding:5px 16px 5px 0;text-align:right;color:#333;">Total Taxable Value</td><td style="padding:5px 0;text-align:right;white-space:nowrap;">INR ${fmtNum(doc.subtotal)}</td></tr>
+  <tr><td style="padding:5px 16px 5px 0;text-align:right;"><span style="color:#0055cc;">${doc.gst_type}@${doc.gst_percent}%</span></td><td style="padding:5px 0;text-align:right;white-space:nowrap;">INR ${fmtNum(doc.gst_amount)}</td></tr>
+  <tr><td style="padding:7px 16px 7px 12px;text-align:right;background:#1a1a1a;color:#fff;font-weight:700;">Grand Total</td><td style="padding:7px 12px;text-align:right;background:#1a1a1a;color:#fff;font-weight:700;white-space:nowrap;">INR ${fmtNum(doc.total)}</td></tr>
+  ${advRows}
+</table>
+<div style="text-align:right;margin-top:60px;font-size:11.5px;">
+  <div>for ${SUPPLIER.name}</div>
+  <div style="margin:22px 0 8px;font-size:38px;font-style:italic;color:#aaa;font-family:Georgia,serif;line-height:1;">&#119964;</div>
+  <div>Authorised Signatory</div>
+</div>
+</div></body></html>`;
+}
+
+function buildDocHTML(doc) {
+  return doc.document_type === "quotation" ? buildQuotationHTML(doc) : buildInvoiceHTML(doc);
+}
+
+function App() {
+  const [tab, setTab] = useState("create");
+  const [docType, setDocType] = useState("invoice");
+  const [counters, setCounters] = useState({ invoice: 0, proforma: 0, quotation: 0 });
+  const [documents, setDocuments] = useState([]);
+  const [toast, setToast] = useState(null);
+  const [generating, setGenerating] = useState(false);
+  const [summaryMonth, setSummaryMonth] = useState("all");
+  const [previewDoc, setPreviewDoc] = useState(null);
+  const toastTimer = useRef(null);
+
+  const card  = { background:"#fff", border:`1px solid ${BOR}`, borderRadius:6, padding:"20px 22px", marginBottom:16, boxShadow:"0 1px 4px rgba(0,0,0,.07)" };
+  const cTitle = { fontSize:11, fontWeight:700, color:"#555", textTransform:"uppercase", letterSpacing:1.2, marginBottom:14, paddingBottom:8, borderBottom:`2px solid ${R}` };
+  const lbl   = { fontSize:11, fontWeight:700, color:"#555", display:"block", marginBottom:3 };
+  const inp   = (err) => ({ border:`1px solid ${err?"#c0392b":BOR}`, borderRadius:4, padding:"7px 10px", fontSize:12, color:DARK, background:err?"#fff5f5":"#faf8f4", width:"100%", fontFamily:"inherit", outline:"none" });
+  const sel   = { border:`1px solid ${BOR}`, borderRadius:4, padding:"7px 10px", fontSize:12, background:"#faf8f4", width:"100%", fontFamily:"inherit" };
+  const fErr  = { fontSize:10, color:"#c0392b", marginTop:2 };
+
+  const emptyForm = () => ({
+    customer_name:"", address1:"", address2:"", contact_person:"", phone:"", email:"", customer_gst:"",
+    po_number:"", po_date:"", gst_percent:"18", gst_type:"IGST", advance:"",
+    services:[
+      { description:"", hsn_type:"service", hsn_code:"", qty:1, rate:"" },
+      { description:"", hsn_type:"service", hsn_code:"", qty:1, rate:"" },
+    ],
+  });
+  const [form, setForm] = useState(emptyForm());
+  const [errors, setErrors] = useState({});
+  const isQ = docType === "quotation";
+
+  function showToast(msg, type="success") {
+    clearTimeout(toastTimer.current);
+    setToast({ msg, type });
+    toastTimer.current = setTimeout(() => setToast(null), 5000);
+  }
+
+  function calcTotals(services, gst_percent, gst_type, advance, isQuote) {
+    const sub = services.reduce((s, sv) => s + (parseFloat(sv.qty)||0)*(parseFloat(sv.rate)||0), 0);
+    const gPct = isQuote ? 0 : parseFloat(gst_percent)||18;
+    const gst = sub * gPct / 100;
+    const total = sub + gst;
+    return { sub, gst, total, balance: total - (parseFloat(advance)||0), gPct };
+  }
+
+  const tot = calcTotals(form.services, form.gst_percent, form.gst_type, form.advance, isQ);
+  const setF = (k,v) => setForm(f=>({...f,[k]:v}));
+  const setSvc = (i,k,v) => setForm(f=>({...f, services:f.services.map((s,x)=>x===i?{...s,[k]:v}:s)}));
+  const addSvc = () => form.services.length<20 && setForm(f=>({...f,services:[...f.services,{description:"",hsn_type:"service",hsn_code:"",qty:1,rate:""}]}));
+  const delSvc = (i) => form.services.length>1 && setForm(f=>({...f,services:f.services.filter((_,x)=>x!==i)}));
+
+  function validate() {
+    const e={};
+    if (!form.customer_name.trim()) e.customer_name="Company Name required";
+    if (!form.address1.trim()) e.address1="Address required";
+    if (!form.contact_person.trim()) e.contact_person="Contact Person required";
+    if (!form.phone.trim()) e.phone="Phone required";
+    else if (!/^\d{10}$/.test(form.phone.trim())) e.phone="Must be 10 digits";
+    if (!form.email.trim()) e.email="Email required";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) e.email="Invalid email";
+    if (form.customer_gst.trim() && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(form.customer_gst.trim().toUpperCase())) e.customer_gst="Invalid GSTIN format";
+    form.services.forEach((s,i)=>{
+      if (!s.description.trim()) e[`svc_desc_${i}`]="Description required";
+      if (s.hsn_type==="custom" && !s.hsn_code.trim()) e[`svc_hsn_${i}`]="Custom HSN required";
+    });
+    setErrors(e);
+    return Object.keys(e).length===0;
+  }
+
+  function handleGenerate() {
+    if (!validate()) { showToast("Please fix errors highlighted in red","error"); return; }
+    setGenerating(true);
+    setTimeout(() => {
+      const docNum = genDocNum(docType, counters[docType]);
+      const t = calcTotals(form.services, form.gst_percent, form.gst_type, form.advance, isQ);
+      const doc = {
+        id: Date.now(), document_type: docType, document_number: docNum,
+        customer_name: form.customer_name, address1: form.address1, address2: form.address2,
+        contact_person: form.contact_person, phone: form.phone, email: form.email,
+        customer_gst: form.customer_gst.toUpperCase(),
+        po_number: form.po_number, po_date: form.po_date,
+        gst_percent: isQ ? 0 : parseFloat(form.gst_percent),
+        gst_type: isQ ? "" : form.gst_type,
+        advance: isQ ? 0 : (parseFloat(form.advance)||0),
+        services: form.services.map(s=>({...s})),
+        subtotal: t.sub, gst_amount: t.gst, total: t.total, balance: t.balance,
+        created_at: new Date().toISOString(),
+      };
+      setCounters(c=>({...c,[docType]:c[docType]+1}));
+      setDocuments(d=>[doc,...d]);
+      setPreviewDoc(doc);
+      setGenerating(false);
+      showToast(`✅ ${docNum} generated!`);
+      setTab("preview");
+    }, 300);
+  }
+
+  function deleteDoc(id, num) {
+    if (!confirm(`Delete ${num}?`)) return;
+    setDocuments(d=>d.filter(x=>x.id!==id));
+    if (previewDoc?.id===id) setPreviewDoc(null);
+    showToast(`Deleted: ${num}`);
+  }
+
+  function resetCounter(type) {
+    if (!confirm(`Reset ${type} counter?`)) return;
+    setCounters(c=>({...c,[type]:0}));
+    showToast("Counter reset.");
+  }
+
+  const months = [...new Set(documents.map(d=>{const dt=new Date(d.created_at);return `${dt.toLocaleString("en-IN",{month:"long"})} ${dt.getFullYear()}`;}))];
+  const filteredDocs = summaryMonth==="all" ? documents : documents.filter(d=>{const dt=new Date(d.created_at);return `${dt.toLocaleString("en-IN",{month:"long"})} ${dt.getFullYear()}`===summaryMonth;});
+  const nextNums = { invoice:genDocNum("invoice",counters.invoice), proforma:genDocNum("proforma",counters.proforma), quotation:genDocNum("quotation",counters.quotation) };
+
+  const previewURI  = useMemo(() => previewDoc ? toDataURI(buildDocHTML(previewDoc)) : "#", [previewDoc]);
+  const previewName = previewDoc ? `${previewDoc.document_type}_${previewDoc.document_number.replace(/\//g,"-")}.html` : "document.html";
+
+  const tabs = [["create","📄 Create"],["records","📁 Records"],["summary","📊 Summary"]];
+  if (previewDoc) tabs.splice(1,0,["preview","🖨 Preview"]);
+
+  return (
+    <div style={{fontFamily:"Arial,'Helvetica Neue',sans-serif",background:"#ece7db",minHeight:"100vh",fontSize:13,color:DARK}}>
+      <div style={{background:DARK,color:"#fff",display:"flex",alignItems:"center",justifyContent:"space-between",padding:"0 24px",height:54,position:"sticky",top:0,zIndex:100,boxShadow:"0 2px 8px rgba(0,0,0,.4)"}}>
+        <div style={{display:"flex",alignItems:"center",gap:14}}>
+          <span style={{background:R,color:"#fff",fontSize:18,fontWeight:900,letterSpacing:3,padding:"3px 12px"}}>DMSC</span>
+          <span style={{fontSize:12,color:"#aaa"}}>Invoice Generator</span>
+        </div>
+        <div style={{display:"flex",gap:4}}>
+          {tabs.map(([t,label])=>(
+            <button key={t} onClick={()=>setTab(t)}
+              style={{background:tab===t?R:"transparent",color:tab===t?"#fff":"#aaa",border:"none",padding:"7px 14px",cursor:"pointer",fontSize:12,borderRadius:4,fontFamily:"inherit",fontWeight:tab===t?700:400}}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{maxWidth:900,margin:"0 auto",padding:"20px 16px 60px"}}>
+
+        {tab==="create" && <>
+          <div style={card}>
+            <div style={cTitle}>🗂 Document Type</div>
+            <div style={{display:"flex",gap:10}}>
+              {[["invoice","TAX INVOICE"],["proforma","PROFORMA INVOICE"],["quotation","QUOTATION"]].map(([t,label])=>(
+                <div key={t} onClick={()=>setDocType(t)}
+                  style={{flex:1,border:`2px solid ${docType===t?R:BOR}`,borderRadius:6,padding:10,textAlign:"center",cursor:"pointer",background:docType===t?"#fff0f0":"#faf8f4"}}>
+                  <div style={{fontWeight:700,fontSize:12}}>{label}</div>
+                  <div style={{fontSize:10,color:"#888",marginTop:3}}>Next: {nextNums[t]}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div style={card}>
+            <div style={cTitle}>🏢 Supplier (Locked)</div>
+            <div style={{background:"#f5f0e5",border:`1px solid ${BOR}`,borderRadius:4,padding:"10px 14px",fontSize:11.5,lineHeight:1.8}}>
+              <strong style={{fontSize:13}}>{SUPPLIER.name}</strong><br/>
+              {SUPPLIER.line1} {SUPPLIER.line2}<br/>
+              Mobile: {SUPPLIER.mobile} | Email: {SUPPLIER.email}<br/>
+              <strong>GSTIN: {SUPPLIER.gst}</strong>
+            </div>
+          </div>
+
+          <div style={card}>
+            <div style={cTitle}>👤 Customer Details</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"12px 16px"}}>
+              {[
+                {id:"customer_name",lbl:"Company / Customer Name *",span:2},
+                {id:"address1",lbl:"Address Line 1 *"},
+                {id:"address2",lbl:"Address Line 2"},
+                {id:"contact_person",lbl:"Contact Person *"},
+                {id:"phone",lbl:"Phone *",ph:"10-digit mobile"},
+                {id:"email",lbl:"Email *"},
+                {id:"customer_gst",lbl:"Customer GSTIN",ph:"Optional"},
+              ].map(({id,lbl:ll,span,ph})=>(
+                <div key={id} style={{display:"flex",flexDirection:"column",gridColumn:span===2?"span 2":"auto"}}>
+                  <label style={lbl}>{ll}</label>
+                  <input style={inp(errors[id])} value={form[id]} placeholder={ph||""} onChange={e=>setF(id,e.target.value)}/>
+                  {errors[id]&&<span style={fErr}>{errors[id]}</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {!isQ&&(
+            <div style={card}>
+              <div style={cTitle}>📋 Invoice Details</div>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"12px 16px"}}>
+                <div style={{display:"flex",flexDirection:"column"}}><label style={lbl}>PO Number</label><input style={inp(false)} value={form.po_number} onChange={e=>setF("po_number",e.target.value)}/></div>
+                <div style={{display:"flex",flexDirection:"column"}}><label style={lbl}>PO Date</label><input type="date" style={inp(false)} value={form.po_date} onChange={e=>setF("po_date",e.target.value)}/></div>
+                <div style={{display:"flex",flexDirection:"column"}}><label style={lbl}>GST Type</label>
+                  <select style={sel} value={form.gst_type} onChange={e=>setF("gst_type",e.target.value)}>
+                    <option value="IGST">IGST</option><option value="CGST+SGST">CGST + SGST</option>
+                  </select>
+                </div>
+                <div style={{display:"flex",flexDirection:"column"}}><label style={lbl}>GST %</label>
+                  <select style={sel} value={form.gst_percent} onChange={e=>setF("gst_percent",e.target.value)}>
+                    {["0","5","12","18","28"].map(v=><option key={v} value={v}>{v}%</option>)}
+                  </select>
+                </div>
+                <div style={{display:"flex",flexDirection:"column"}}><label style={lbl}>Advance Paid (₹)</label><input type="number" style={inp(false)} value={form.advance} placeholder="0" min="0" onChange={e=>setF("advance",e.target.value)}/></div>
+              </div>
+            </div>
+          )}
+
+          <div style={card}>
+            <div style={cTitle}>🔧 Services / Items</div>
+            {form.services.map((sv,i)=>{
+              const amt=(parseFloat(sv.qty)||0)*(parseFloat(sv.rate)||0);
+              return (
+                <div key={i} style={{border:`1px solid ${BOR}`,borderRadius:5,padding:14,marginBottom:10,background:"#faf8f4"}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+                    <span style={{fontSize:11,fontWeight:700,color:R}}>ITEM {i+1}</span>
+                    {form.services.length>1&&<button onClick={()=>delSvc(i)} style={{background:"#c0392b",color:"#fff",border:"none",borderRadius:4,padding:"3px 10px",fontSize:11,cursor:"pointer",fontFamily:"inherit"}}>✕ Remove</button>}
+                  </div>
+                  <div style={{marginBottom:10}}>
+                    <label style={lbl}>Description *</label>
+                    <input style={inp(errors[`svc_desc_${i}`])} value={sv.description} placeholder="Service / item description" onChange={e=>setSvc(i,"description",e.target.value)}/>
+                    {errors[`svc_desc_${i}`]&&<span style={fErr}>{errors[`svc_desc_${i}`]}</span>}
+                  </div>
+                  <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr 1fr",gap:10,alignItems:"end"}}>
+                    <div><label style={lbl}>HSN Type</label>
+                      <select style={sel} value={sv.hsn_type} onChange={e=>setSvc(i,"hsn_type",e.target.value)}>
+                        <option value="service">Service (998719)</option>
+                        <option value="spare">Spare (90319000)</option>
+                        <option value="custom">Custom HSN</option>
+                      </select>
+                    </div>
+                    <div><label style={lbl}>HSN Code</label>
+                      {sv.hsn_type==="custom"
+                        ?<><input style={inp(errors[`svc_hsn_${i}`])} value={sv.hsn_code} placeholder="HSN" onChange={e=>setSvc(i,"hsn_code",e.target.value)}/>{errors[`svc_hsn_${i}`]&&<span style={fErr}>{errors[`svc_hsn_${i}`]}</span>}</>
+                        :<input style={{...inp(false),color:"#888",background:"#f0ebe0"}} value={HSN_MAP[sv.hsn_type]||""} readOnly/>}
+                    </div>
+                    <div><label style={lbl}>Qty</label><input type="number" style={inp(false)} value={sv.qty} min="1" onChange={e=>setSvc(i,"qty",e.target.value)}/></div>
+                    <div><label style={lbl}>Rate (₹)</label><input type="number" style={inp(false)} value={sv.rate} min="0" step="0.01" placeholder="0.00" onChange={e=>setSvc(i,"rate",e.target.value)}/></div>
+                    <div><label style={lbl}>Amount (₹)</label>
+                      <div style={{background:"#fff",border:`1px solid ${BOR}`,borderRadius:4,padding:"7px 10px",fontSize:12,fontWeight:700,color:NAVY,textAlign:"right"}}>₹ {fmtNum(amt)}</div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {form.services.length<20&&<BtnOut onClick={addSvc}>+ Add Item</BtnOut>}
+          </div>
+
+          <div style={card}>
+            <div style={cTitle}>💰 Totals Preview</div>
+            <div style={{background:"#f5f0e5",border:`1px solid ${BOR}`,borderRadius:5,padding:14}}>
+              <div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",fontSize:12,borderBottom:`1px solid #e0d8cc`}}><span>Subtotal</span><span>₹ {fmtNum(tot.sub)}</span></div>
+              {!isQ&&<div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",fontSize:12,borderBottom:`1px solid #e0d8cc`}}><span>{form.gst_type} @ {tot.gPct}%</span><span>₹ {fmtNum(tot.gst)}</span></div>}
+              <div style={{display:"flex",justifyContent:"space-between",padding:"8px 0 0",fontSize:14,fontWeight:700,color:NAVY,borderTop:`2px solid ${NAVY}`,marginTop:4}}><span>GRAND TOTAL</span><span>₹ {fmtNum(tot.total)}</span></div>
+              {!isQ&&parseFloat(form.advance)>0&&<>
+                <div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",fontSize:12}}><span>Advance Paid</span><span style={{color:"#1a7c3e"}}>₹ {fmtNum(form.advance)}</span></div>
+                <div style={{display:"flex",justifyContent:"space-between",padding:"5px 0",fontSize:12,fontWeight:700}}><span>Balance Due</span><span style={{color:R}}>₹ {fmtNum(tot.balance)}</span></div>
+              </>}
+            </div>
+          </div>
+
+          <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+            <Btn onClick={handleGenerate} disabled={generating}>{generating?"⏳ Generating...":"🖨 Generate & Preview"}</Btn>
+            <BtnOut onClick={()=>{if(confirm("Reset form?"))setForm(emptyForm())}}>↺ Reset</BtnOut>
+          </div>
+        </>}
+
+        {tab==="preview"&&(
+          <div style={card}>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14,paddingBottom:10,borderBottom:`2px solid ${R}`,flexWrap:"wrap",gap:8}}>
+              <span style={{fontSize:11,fontWeight:700,color:"#555",textTransform:"uppercase",letterSpacing:1.2}}>🖨 Preview</span>
+              <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+                {documents.length>1&&(
+                  <select style={{...sel,maxWidth:230}} value={previewDoc?String(previewDoc.id):""} onChange={e=>{const d=documents.find(x=>String(x.id)===e.target.value);if(d)setPreviewDoc(d);}}>
+                    {documents.map(d=><option key={d.id} value={String(d.id)}>{d.document_number} — {d.customer_name}</option>)}
+                  </select>
+                )}
+                <BtnOut onClick={()=>setTab("create")}>← Back</BtnOut>
+              </div>
+            </div>
+            {previewDoc ? <>
+              <div style={{display:"flex",gap:10,marginBottom:12,padding:"10px 14px",background:"#f5f0e5",borderRadius:4,border:`1px solid ${BOR}`,flexWrap:"wrap",alignItems:"center"}}>
+                <a href={previewURI} download={previewName}
+                  style={{background:DARK,color:"#fff",padding:"9px 18px",fontSize:12,fontWeight:700,borderRadius:4,textDecoration:"none",display:"inline-flex",alignItems:"center",gap:6}}>
+                  ⬇ Download HTML
+                </a>
+                <span style={{fontSize:11,color:"#555"}}>Open downloaded file → <strong>Ctrl+P → Save as PDF</strong></span>
+              </div>
+              <iframe srcDoc={buildDocHTML(previewDoc)}
+                style={{width:"100%",height:760,border:`1px solid ${BOR}`,borderRadius:4,background:"#fff"}}
+                title="Document Preview" sandbox="allow-scripts allow-same-origin allow-modals"/>
+            </> : <p style={{color:"#999",textAlign:"center",padding:40}}>No document to preview.</p>}
+          </div>
+        )}
+
+        {tab==="records"&&(
+          <div style={card}>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14,paddingBottom:8,borderBottom:`2px solid ${R}`}}>
+              <span style={{fontSize:11,fontWeight:700,color:"#555",textTransform:"uppercase",letterSpacing:1.2}}>📁 Records</span>
+              <div style={{display:"flex",gap:6}}>
+                {["invoice","proforma","quotation"].map(t=>(
+                  <button key={t} onClick={()=>resetCounter(t)} style={{background:"#6c757d",color:"#fff",border:"none",borderRadius:4,padding:"4px 10px",fontSize:10,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>↺ {t}</button>
+                ))}
+              </div>
+            </div>
+            {documents.length===0
+              ?<p style={{color:"#999",textAlign:"center",padding:40}}>No documents yet.</p>
+              :<div style={{overflowX:"auto"}}>
+                <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
+                  <thead><tr>{["#","Type","Doc No","Customer","Date","Total","Actions"].map(h=>(
+                    <th key={h} style={{background:DARK,color:"#fff",padding:"8px 10px",textAlign:"left",fontWeight:600,whiteSpace:"nowrap"}}>{h}</th>
+                  ))}</tr></thead>
+                  <tbody>{documents.map((d,i)=>(
+                    <tr key={d.id} style={{background:i%2===0?"#fff":"#faf8f4"}}>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8"}}>{i+1}</td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8"}}>
+                        <span style={{display:"inline-block",padding:"2px 7px",borderRadius:3,fontSize:9.5,fontWeight:700,background:d.document_type==="invoice"?NAVY:d.document_type==="proforma"?"#6c757d":"#8B6914",color:"#fff"}}>
+                          {d.document_type.toUpperCase()}
+                        </span>
+                      </td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8"}}><strong>{d.document_number}</strong></td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8"}}>{d.customer_name}</td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8",whiteSpace:"nowrap"}}>{new Date(d.created_at).toLocaleDateString("en-IN")}</td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8",textAlign:"right",fontWeight:700}}>₹ {fmtNum(d.total)}</td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8"}}>
+                        <div style={{display:"flex",gap:5}}>
+                          <button onClick={()=>{setPreviewDoc(d);setTab("preview");}} style={{background:NAVY,color:"#fff",border:"none",borderRadius:4,padding:"4px 9px",fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>🖨</button>
+                          <a href={toDataURI(buildDocHTML(d))} download={`${d.document_type}_${d.document_number.replace(/\//g,"-")}.html`}
+                            style={{background:"#1a7c3e",color:"#fff",borderRadius:4,padding:"4px 9px",fontSize:11,fontWeight:700,textDecoration:"none",display:"inline-flex",alignItems:"center"}}>⬇</a>
+                          <button onClick={()=>deleteDoc(d.id,d.document_number)} style={{background:"#c0392b",color:"#fff",border:"none",borderRadius:4,padding:"4px 9px",fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>🗑</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            }
+          </div>
+        )}
+
+        {tab==="summary"&&(
+          <div style={card}>
+            <div style={cTitle}>📊 Monthly Summary</div>
+            <div style={{marginBottom:16}}>
+              <label style={lbl}>Filter by Month</label>
+              <select style={{...sel,maxWidth:240,marginTop:4}} value={summaryMonth} onChange={e=>setSummaryMonth(e.target.value)}>
+                <option value="all">All Time</option>
+                {months.map(m=><option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:20}}>
+              {[{lbl:"Documents",val:filteredDocs.length,color:NAVY},{lbl:"Total Revenue",val:"₹ "+fmtNum(filteredDocs.reduce((s,d)=>s+(d.total||0),0)),color:"#1a7c3e"},{lbl:"Total GST",val:"₹ "+fmtNum(filteredDocs.reduce((s,d)=>s+(d.gst_amount||0),0)),color:R}].map(({lbl:ll,val,color})=>(
+                <div key={ll} style={{background:"#f5f0e5",border:`1px solid ${BOR}`,borderRadius:6,padding:"14px 16px",textAlign:"center"}}>
+                  <div style={{fontSize:10,color:"#666",textTransform:"uppercase",letterSpacing:1,marginBottom:6}}>{ll}</div>
+                  <div style={{fontSize:20,fontWeight:900,color}}>{val}</div>
+                </div>
+              ))}
+            </div>
+            {filteredDocs.length>0
+              ?<div style={{overflowX:"auto"}}>
+                <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
+                  <thead><tr>{["Doc No","Type","Customer","Date","Subtotal","GST","Total"].map(h=><th key={h} style={{background:DARK,color:"#fff",padding:"8px 10px",textAlign:"left",fontWeight:600}}>{h}</th>)}</tr></thead>
+                  <tbody>{filteredDocs.map((d,i)=>(
+                    <tr key={d.id} style={{background:i%2===0?"#fff":"#faf8f4"}}>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8"}}><strong>{d.document_number}</strong></td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8"}}>
+                        <span style={{display:"inline-block",padding:"2px 7px",borderRadius:3,fontSize:9.5,fontWeight:700,background:d.document_type==="invoice"?NAVY:d.document_type==="proforma"?"#6c757d":"#8B6914",color:"#fff"}}>{d.document_type.toUpperCase()}</span>
+                      </td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8"}}>{d.customer_name}</td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8",whiteSpace:"nowrap"}}>{new Date(d.created_at).toLocaleDateString("en-IN")}</td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8",textAlign:"right"}}>₹ {fmtNum(d.subtotal)}</td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8",textAlign:"right"}}>₹ {fmtNum(d.gst_amount)}</td>
+                      <td style={{padding:"7px 10px",borderBottom:"1px solid #e8e2d8",textAlign:"right",fontWeight:700}}>₹ {fmtNum(d.total)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              :<p style={{color:"#999",textAlign:"center",padding:24}}>No documents for this period.</p>
+            }
+          </div>
+        )}
+      </div>
+
+      {toast&&(
+        <div style={{position:"fixed",bottom:24,right:24,background:DARK,color:"#fff",padding:"12px 20px",borderRadius:6,fontSize:12,zIndex:9999,maxWidth:380,borderLeft:`4px solid ${toast.type==="success"?"#1a7c3e":R}`,boxShadow:"0 4px 20px rgba(0,0,0,.35)"}}>
+          {toast.msg}
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
